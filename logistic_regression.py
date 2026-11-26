@@ -1,11 +1,10 @@
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import confusion_matrix, accuracy_score, precision_score, recall_score, f1_score, roc_auc_score
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score
 from sklearn.model_selection import GridSearchCV
 
 import pandas as pd
 import numpy as np
 import joblib
-import itertools
 import data_preprocessing as dp
 
 #load training and validation datasets
@@ -33,6 +32,7 @@ param_grid = [
 ]
 
 #initialize gridsearch
+#selects model with best f1 score
 gridsearch = GridSearchCV(estimator=model, param_grid=param_grid, cv=5, verbose = 3, scoring = ['accuracy','precision', 'recall', 'f1', 'roc_auc'], refit='f1', n_jobs = -1)
 gridsearch.fit(x_combined,y_combined)
 
@@ -50,5 +50,6 @@ score_cols = [
 ]
 
 #print performance of each configuration
+#ranked by f1 score
 summary = pd.concat([results[score_cols], params_df], axis=1).sort_values(by='rank_test_f1')
 print(summary.to_string(index=False))
