@@ -54,4 +54,5 @@ score_cols = [
 summary = pd.concat([results[score_cols], params_df], axis=1).sort_values(by='rank_test_f1')
 print(summary.to_string(index=False))
 
+#save best logistic regression model
 joblib.dump(model, 'logistic_regression.joblib')
