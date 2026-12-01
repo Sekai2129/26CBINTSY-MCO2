@@ -1,9 +1,11 @@
+from flask import config
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score
 from sklearn.model_selection import GridSearchCV
 
 import pandas as pd
 import numpy as np
+import config
 import joblib
 import data_preprocessing as dp
 
@@ -55,4 +57,4 @@ summary = pd.concat([results[score_cols], params_df], axis=1).sort_values(by='ra
 print(summary.to_string(index=False))
 
 #save best logistic regression model
-joblib.dump(model, 'logistic_regression.joblib')
+joblib.dump(gridsearch.best_estimator_, config.LR_MODEL_FILE)
