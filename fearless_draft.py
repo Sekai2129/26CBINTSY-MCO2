@@ -1,215 +1,209 @@
 import pandas as pd
 
+from draft_predictor import DraftPredictor
+
+# Retrieves the list of champions from the csv file
+df = pd.read_csv("champion_stats.csv")
+CHAMPION_LIST = df['champion'].tolist()
+CHAMPION_ROLES = dict(zip(df['champion'], df['main_role']))
+
+# Lists the reserved team names and draft modes, as well as the pick and ban order
 TEAMS = ('blue', 'red')
 DRAFT_MODES = ('soft', 'hard')
 PICK_ORDER = ['blue', 'red', 'red', 'blue', 'blue', 'red', 'red', 'blue', 'blue', 'red']
-BAN_ORDER = ['blue', 'red', 'blue', 'red', 'blue', 'red', 'blue', 'red', 'blue', 'red']
+BAN_ORDER = ['blue', 'red'] * 5
 
-df = pd.read_csv("champion_stats.csv")
-champion_list = df['champion'].tolist()
+class Series():
+    def __init__(self, model_key):
+        self.predictor = DraftPredictor(model_key=model_key)
+        self.series_winner = None
+        self.draft_mode = None
+        self.series_length = None
+        self.wins_needed = None
+        self.bans_persist = None
+        self.allow_skip_ban = None
+        self.pick_order = PICK_ORDER.copy()
+        self.ban_order = BAN_ORDER.copy()
+        self.wins = {'blue': 0, 'red': 0}
+        self.series_games = []
+        self.locks = {'blue': [], 'red': []}
+        self.banned_champions = []
+        self.picks = {'blue': {}, 'red': {}}
+        self.bans = {'blue': [], 'red': []}
 
-def opponent(side):
-    return "red" if side == "blue" else "blue"
+    # Sets up the series by prompting the user for the draft mode and series length, and calculates the number of wins needed to win the series
+    def series_setup(self):
+        self.draft_mode = input("Enter draft mode (soft/hard): ").lower()
+        while self.draft_mode not in DRAFT_MODES:
+            self.draft_mode = input("Invalid mode. Enter draft mode (soft/hard): ").lower()
 
-class FearlessSeries:
-    def __init__(self, champion_pool, best_of=3, scope="hard"):
-        if scope not in ("hard", "soft"):
-            raise ValueError("scope must be 'hard' or 'soft'")
-        if best_of % 2 == 0:
-            raise ValueError("best_of must be odd (1, 3, 5, ...)")
+        self.series_length = input("Enter series length (3 or 5): ").strip()
+        while self.series_length not in ('3', '5'):
+            self.series_length = input("Invalid length. Enter series length (3 or 5): ").strip()
+        self.series_length = int(self.series_length)
 
-        self.champions = list(champion_pool)
-        self._lookup = {c.lower(): c for c in self.champions}  
-        self.best_of = best_of
-        self.wins_needed = best_of // 2 + 1
-        self.scope = scope                     
-        self.reset_series()
+        self.bans_persist = input("Do bans persist across games? (yes/no): ").lower()
+        while self.bans_persist not in ('yes', 'no'):
+            self.bans_persist = input("Invalid input. Do bans persist across games? (yes/no): ").lower()
 
-    def reset_series(self):
-        self.series = []                               
-        self.wins = {"blue": 0, "red": 0}
-        self.prev_champions = {"blue": {}, "red": {}}  
-        self.game_number = 1
-        self.start_game()
+        self.allow_skip_ban = input("Allow skipping bans? (yes/no): ").lower()
+        while self.allow_skip_ban not in ('yes', 'no'):
+            self.allow_skip_ban = input("Invalid input. Allow skipping bans? (yes/no): ").lower()
 
-    def start_game(self):
-        self.blue_team = []
-        self.red_team = []
-        self.banned_champions = {}   
-        self.avail_champions = {s: set(self.champions) for s in TEAMS}
+        self.wins_needed = (self.series_length // 2) + 1
 
-    def is_over(self):
-        return max(self.wins.values()) >= self.wins_needed
-
-    def end_game(self, winner):
-        if winner not in TEAMS:
-            raise ValueError("winner must be 'blue' or 'red'")
-
-        self.series.append({
-            "game": self.game_number,
-            "winner": winner,
-            "blue": list(self.blue_team),
-            "red": list(self.red_team),
-            "bans": dict(self.banned_champions),
+    def unavailable_champions(self):
+        locked_champions = {}
+        if self.draft_mode == "hard":
+            both_locks = set(self.locks['blue']) | set(self.locks['red'])
+            locked_champions.update({'blue': both_locks, 'red': both_locks})
+        locked_champions.update({
+            'blue': set(self.locks['blue']),
+            'red': set(self.locks['red'])
         })
+        return locked_champions
 
-        for side, team in (("blue", self.blue_team), ("red", self.red_team)):
-            for champ in team:
-                self.prev_champions[side][champ] = self.game_number
+    # Checks if the champion is locked for the given team, based on the mode
+    def is_locked(self, champion, team):
+        locked = False
+        if self.draft_mode == "hard":
+            if champion in self.locks['blue'] or champion in self.locks['red']:
+                locked = True
+        else:
+            if champion in self.locks[team]:
+                locked = True
 
-        self.wins[winner] += 1
+        return locked
 
-        if not self.is_over():     
-            self.game_number += 1
-            self.start_game()
+    # Checks if the champion is locked for both teams, regardless of the mode
+    def is_locked_for_all(self, champion):
+        return self.is_locked(champion, 'blue') and self.is_locked(champion, 'red')
 
-def fearless_locked_game(self, champ, side):
-    """Game number that locked this champion for `side`, or None."""
-    sides = TEAMS if self.scope == "hard" else (side,)
-    for s in sides:
-        if champ in self.prev_champions[s]:
-            return self.prev_champions[s][champ]
-    return None
+    # Runs the ban phase, allowing teams to ban champions based on the ban order and checking for locks and bans
+    def ban_phase(self):
+        
+        ban_count = 0
+        self.bans = {'blue': [], 'red': []}
 
-def _validate(self, name, side, for_ban=False):
-    """Return (champion, None) if selectable by `side`, else (None, reason)."""
-    champ = self._lookup.get(name.strip().lower())
-    if champ is None:
-        return None, f"'{name}' is not in the champion pool."
-    if champ in self.blue_team or champ in self.red_team:
-        return None, f"{champ} was already picked this game."
+        while len(self.ban_order) > ban_count:
+            team = self.ban_order[ban_count]
+            choice = input("Pick a champion to ban (NO_BAN to skip): ")
 
-    info = self.banned_champions.get(champ)
-    if for_ban and info:
-        return None, f"{champ} is already banned this game."
-    if champ not in self.avail_champions[side]:
-        if info and info["type"] == "soft":
-            return None, (f"{champ} is soft-banned by {info['by']} "
-                            f"(unavailable to {side}).")
-        return None, f"{champ} is hard-banned (unavailable to both teams)."
+            if choice == "NO_BAN":
+                if self.allow_skip_ban == "no":
+                    print("Skipping bans is not allowed.")
+                else:
+                    print(f"{team} has chosen to skip their ban.")
+                    ban_count += 1
+            else:
+                choice = self.predictor.normalize(choice)
+                if choice is None:
+                    print("Champion is unknown.")
+                elif self.is_locked_for_all(choice):
+                    print("Champion is locked in already.")
+                elif choice in self.banned_champions:
+                    print("Champion is already banned in this game.")
+                else:
+                    self.banned_champions.append(choice)
+                    self.bans[team].append(choice)
+                    ban_count += 1
 
-    locked_in = self.fearless_locked_game(champ, side)
-    if locked_in is not None:
-        return None, f"{champ} is locked by Fearless (played in game {locked_in})."
-    return champ, None
+    def choose_role(self, team, champion):
+        if champion not in CHAMPION_ROLES:
+            print("Champion is unknown.")
+            return None
 
-def ban(self, side, name, ban_type="hard"):
-    if ban_type not in DRAFT_MODES:
-        return False, "Ban type must be 'hard' or 'soft'."
-    champ, reason = self._validate(name, side, for_ban=True)
-    if champ is None:
-        return False, reason                       # REJECT, DISPLAY reason
+        role = CHAMPION_ROLES[champion]
+        if role in self.picks[team]:
+            print(f"{team.title()} team already has a champion for the role {role}.")
+            return None
 
-    self.banned_champions[champ] = {"by": side, "type": ban_type}
-    # UPDATE available pools: hard blocks both teams, soft blocks the opponent only
-    affected = TEAMS if ban_type == "hard" else (opponent(side),)
-    for s in affected:
-        self.avail_champions[s].discard(champ)
+        return role
 
-    if ban_type == "hard":
-        return True, f"{side.title()} hard-bans {champ} (blocked for both teams)."
-    return True, (f"{side.title()} soft-bans {champ} "
-                    f"(blocked for {opponent(side)} only).")
+    # Runs the pick phase, allowing teams to pick champions based on the pick order and checking for locks and bans
+    def pick_phase(self):
+        pick_count = 0
 
-def pick(self, side, name):
-    champ, reason = self._validate(name, side)
-    if champ is None:
-        return False, reason                       # REJECT, DISPLAY reason
-    team = self.blue_team if side == "blue" else self.red_team
-    team.append(champ)                             # ACCEPT: add to team
-    for s in TEAMS:                                # a champion can only be picked once per game
-        self.avail_champions[s].discard(champ)
-    return True, f"{side.title()} picks {champ}."
+        while len(self.pick_order) > pick_count:
+            team = self.pick_order[pick_count]
+            choice = self.predictor.normalize(input("Pick a champion to pick: "))
 
-def usable_champions(self):
-    """Champions not locked for either side (rough pool-size check)."""
-    return [c for c in self.champions
-            if all(self.fearless_locked_game(c, s) is None for s in TEAMS)]
+            if choice is None:
+                print("Champion is unknown.")
+            elif self.is_locked(choice, team):
+                if self.draft_mode == "hard":
+                    print("Champion is locked in already for both teams.")
+                else:
+                    print("Champion is locked in already for your team.")
+            elif choice in self.banned_champions:
+                print("Champion is already banned in this game.")
+            elif choice in set(self.picks['blue'].values()) | set(self.picks['red'].values()):
+                print("Champion is already picked in this game.")
+            else:
+                role = self.choose_role(team, choice)
+                if role is not None:
+                    self.picks[team][role] = choice
+                    pick_count += 1
 
-def ask_pick(series, side):
-    """Re-ask the SAME team until the pick is accepted."""
-    while True:
-        ok, message = series.pick(side, input(f"{side.title()} pick: "))
-        print("  " + message)
-        if ok:
-            return
+    # Resets the series state, clearing wins, series games, locks, banned champions, available champions, picks, and bans
+    def reset_series(self):
+        self.wins = {'blue': 0, 'red': 0}
+        self.series_games = []
+        self.locks = {'blue': [], 'red': []}
+        self.banned_champions = []
+        self.picks = {'blue': {}, 'red': {}}
+        self.bans = {'blue': [], 'red': []}
 
+    # Resets the game state for the next game in the series, clearing picks, bans, and available champions
+    def reset_game(self):
+        if not self.bans_persist:
+            self.banned_champions = []
+        self.picks = {'blue': {}, 'red': {}}
+        self.bans = {'blue': [], 'red': []}
 
-def ask_ban(series, side):
-    """Re-ask the SAME team until the ban is accepted. Returns False if skipped."""
-    while True:
-        name = input(f"{side.title()} ban (blank to skip the rest): ")
-        if not name.strip():
-            return False
-        ban_type = input("  Ban type (hard/soft) [hard]: ").strip().lower() or "hard"
-        ok, message = series.ban(side, name, ban_type)
-        print("  " + message)
-        if ok:
-            return True
+    def run_series(self):
+        while self.wins['blue'] < self.wins_needed and self.wins['red'] < self.wins_needed:
 
+            # Reset the game state for the next game in the series
+            self.reset_game()
 
-def run_cli(best_of=3, scope="hard"):
-    series = FearlessSeries(CHAMPION_POOL, best_of=best_of, scope=scope)
+            # Displays the current game number in the series and runs the ban and pick phases
+            print(f"Starting game {len(self.series_games) + 1} of the series.")
+            self.ban_phase()
+            self.pick_phase()
 
-    while not series.is_over():                        # WHILE series is ongoing
-        print(f"\n=== Game {series.game_number} "
-              f"(Blue {series.wins['blue']} - {series.wins['red']} Red) ===")
+            # Replace code with prediction model to determine winner, and updates the details for each series
+            results = self.predictor.predict(self.picks['blue'], self.picks['red'], 
+                                            blue_bans=self.bans['blue'], red_bans=self.bans['red'], 
+                                            unavailable=self.unavailable_champions(), blue_first_pick=(self.pick_order[0] == 'blue'))
+            self.wins[results.winner.lower()] += 1
+            self.series_games.append({
+                'game_number': len(self.series_games) + 1,
+                'blue_win_prob': results.blue_win_prob,
+                'red_win_prob': results.red_win_prob,
+                'winner': results.winner,
+                'picks': self.picks.copy(),
+                'bans': self.bans.copy()
+            })
 
-        if len(series.usable_champions()) < 10:
-            print("Not enough unlocked champions left to draft this game.")
-            break
+            # Appends all picks to the locks for both teams at the end of the series
+            for team in self.picks:
+                self.locks[team].extend(self.picks[team].values())
 
-        print("-- Ban phase --")
-        for side in BAN_ORDER:
-            if not ask_ban(series, side):
-                break
+            # Check if series is ongoing
+            if self.wins['blue'] < self.wins_needed and self.wins['red'] < self.wins_needed:
+                print("Series is still ongoing. Swapping sides for the next game.")
+                self.pick_order.reverse()
+                self.ban_order.reverse()
 
-        print("-- Pick phase --")
-        for side in PICK_ORDER:
-            ask_pick(series, side)
+        # Declares the winner of the series based on the number of wins for each team
+        if self.wins['blue'] >= self.wins_needed:
+            self.series_winner = 'blue'
+        else:
+            self.series_winner = 'red'
 
-        print(f"\nBlue: {', '.join(series.blue_team)}")
-        print(f"Red:  {', '.join(series.red_team)}")
-
-        winner = ""
-        while winner not in SIDES:
-            winner = input("Winner (blue/red): ").strip().lower()
-        series.end_game(winner)
-
-    print("\n=== Series over ===")
-    print(f"Final score: Blue {series.wins['blue']} - {series.wins['red']} Red")
-    for g in series.series:
-        print(f"  Game {g['game']}: {g['winner']} won")
-
-    series.reset_series()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-series_winner = []
-series_red_config = []
-series_blue_config = []
-
-# series_input = dict(winner = red/blue, red_team =, blue_team =)
-
-avail_champions = []
-prev_champions = []
-blocked_champions = []
-
-def game_simulation():
-    turn = "red"
-    while (series_winner.count("red") <= threshold 
-        and series_winner.count("blue") <= threshold):
-        while series_red_config.count < 5 or series_blue_config < 5:
-            if turn == "red":
+        # Displays the results of the games and the series winner
+        print(f"The series winner is: {self.series_winner}")
+        print("Series games details:")
+        for game in self.series_games:
+            print(game)
