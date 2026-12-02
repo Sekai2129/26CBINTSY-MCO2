@@ -1,0 +1,8 @@
+              precision    recall  f1-score   support
+
+     Red win       0.52      0.40      0.45      4151
+    Blue win       0.57      0.68      0.62      4829
+
+    accuracy                           0.55      8980
+   macro avg       0.54      0.54      0.54      8980
+weighted avg       0.55      0.55      0.54      8980

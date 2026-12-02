@@ -94,7 +94,11 @@ def get_baseline(metric):
     baseline = 0.5
     if metric != "roc_auc" and config.TRAIN_FILE.exists():
         train = pd.read_csv(config.TRAIN_FILE, keep_default_na=False)
-        baseline = train[config.TARGET].value_counts(normalize=True).max()
+        if metric == "f1":
+            blue_share = train[config.TARGET].mean()
+            baseline = 2 * blue_share / (1 + blue_share)
+        else:
+            baseline = train[config.TARGET].value_counts(normalize=True).max()
     return baseline
 
 
@@ -152,6 +156,11 @@ def evaluate_model(name, model_type, model_file, tuning_file, test):
     y_true = test[config.TARGET].values
 
     predictions, probabilities = get_predictions(model, preprocessor, test)
+    print("\nPrediction distribution:", pd.Series(predictions).value_counts().to_dict())
+    print("Probability minimum:", probabilities.min())
+    print("Probability maximum:", probabilities.max())
+    print("Probability quartiles:")
+    print(pd.Series(probabilities).quantile([0, 0.25, 0.5, 0.75, 1]))
     metrics = calculate_metrics(y_true, predictions, probabilities)
     matrix = confusion_matrix(y_true, predictions)
     report = classification_report(y_true, predictions, target_names=["Red win", "Blue win"], zero_division=0)
@@ -199,11 +208,11 @@ def main():
     results.to_csv(config.EVALUATION_DIR / "evaluation_results.csv", index=False)
     plot_model_comparison(results, config.EVALUATION_DIR / "model_comparison.png")
 
-    best_row = results.sort_values(config.SELECTION_METRIC, ascending=False).iloc[0]
+    best_row = results.sort_values("validation_score", ascending=False).iloc[0]
     print("")
     print("Comparison on the test set:")
     print(results[["model", "accuracy", "precision", "recall", "f1", "roc_auc"]].round(4).to_string(index=False))
-    print("Best model by " + config.SELECTION_METRIC + ": " + best_row["model"])
+    print("Best model by validation " + config.SELECTION_METRIC + ": " + best_row["model"])
     print("Saved the results in " + str(config.EVALUATION_DIR))
 
 
